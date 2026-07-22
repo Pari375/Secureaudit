@@ -2,49 +2,61 @@ import subprocess
 
 
 def check_firewall():
+    """
+    Checks the status of the UFW firewall and identifies
+    potentially insecure firewall rules.
+    """
+
+    result = {
+        "name": "Firewall Audit",
+        "status": "FAIL",
+        "risk": "High",
+        "details": {},
+        "findings": [],
+        "recommendation": ""
+    }
+
     try:
-        result = subprocess.run(
-            ["sudo", "ufw", "status", "verbose"],
+        output = subprocess.run(
+            ["ufw", "status", "verbose"],
             capture_output=True,
-            text=True
+            text=True,
+            check=True
+        ).stdout
+
+        # Firewall active?
+        if "Status: active" in output:
+            result["status"] = "PASS"
+            result["risk"] = "Low"
+
+        # Default policies
+        if "Default:" in output:
+            default_line = next(
+                line for line in output.splitlines()
+                if "Default:" in line
+            )
+            result["details"]["Default Policy"] = default_line
+
+        # Entire firewall output
+        result["details"]["Rules"] = output
+
+        # Telnet detection
+        if "23/tcp" in output:
+            result["findings"].append(
+                "Telnet (TCP/23) is allowed. Telnet is insecure and should normally be disabled."
+            )
+
+        if result["findings"]:
+            result["risk"] = "Medium"
+
+        result["recommendation"] = (
+            "Keep UFW enabled and remove unnecessary firewall rules."
         )
 
-        output = result.stdout
-
-        status = "FAIL"
-        risk = "High"
-
-        if "Status: active" in output:
-            status = "PASS"
-            risk = "Low"
-
-        findings = []
-
-        if "23/tcp" in output:
-            findings.append("Telnet port (23) is allowed. Consider disabling it unless required.")
-
-        return {
-            "check": "Firewall Configuration",
-            "status": status,
-            "risk": risk,
-            "details": output,
-            "findings": findings,
-            "recommendation": (
-                "Firewall is active. Review firewall rules regularly and remove unnecessary services."
-            ),
-            "frameworks": [
-                "CIS Linux",
-                "ISO 27001",
-                "NIST CSF"
-            ]
-        }
-
     except Exception as e:
-        return {
-            "check": "Firewall Configuration",
-            "status": "ERROR",
-            "risk": "Unknown",
-            "details": str(e),
-            "findings": [],
-            "recommendation": "Unable to check firewall."
-        }
+        result["details"]["Error"] = str(e)
+        result["recommendation"] = (
+            "Install and configure UFW."
+        )
+
+    return result
