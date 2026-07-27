@@ -1,138 +1,168 @@
 import subprocess
-from core.models import AuditResult
+from checks.base_audit import BaseAudit
 
 
-def check_firewall():
+class FirewallAudit(BaseAudit):
     """
     Audit the system's UFW firewall configuration.
 
-    This function:
-    - Checks whether UFW is active.
-    - Extracts firewall configuration details.
-    - Detects insecure Telnet rules.
-    - Returns an AuditResult object.
+    This audit checks:
+    - Whether UFW is installed.
+    - Whether the firewall is active.
+    - Default firewall policies.
+    - Logging status.
+    - Presence of insecure Telnet rules.
     """
 
-    # Create a default audit result.
-    # The status will be updated if the firewall is configured correctly.
-    result = AuditResult(
-        name="Firewall Audit",
-        status="FAIL",
-        risk="High",
-        details={},
-        findings=[],
-        recommendation=""
-    )
+    def __init__(self):
+        super().__init__("Firewall Audit")
 
-    try:
-        # Execute the UFW command and capture its output.
-        output = subprocess.run(
-            ["ufw", "status", "verbose"],
-            capture_output=True,
-            text=True,
-            check=True
-        ).stdout
+    def run(self):
+        """
+        Execute the firewall audit and return an AuditResult.
+        """
 
-        # --------------------------------------------------------
-        # Check whether the firewall is active.
-        # --------------------------------------------------------
-        if "Status: active" in output:
-            result.status = "PASS"
-            result.risk = "Low"
+        try:
 
-        # Store the firewall software being used.
-        result.details["Firewall"] = "UFW"
+            # ----------------------------------------------------
+            # Execute the UFW command.
+            # ----------------------------------------------------
+            output = subprocess.run(
+                ["ufw", "status", "verbose"],
+                capture_output=True,
+                text=True,
+                check=True
+            ).stdout
 
-        # --------------------------------------------------------
-        # Parse useful configuration details.
-        # --------------------------------------------------------
-        for line in output.splitlines():
+            self.add_detail("Firewall", "UFW")
 
-            line = line.strip()
+            # ----------------------------------------------------
+            # Parse firewall configuration.
+            # ----------------------------------------------------
+            for line in output.splitlines():
 
-            # Firewall status
-            if line.startswith("Status:"):
-                result.details["Status"] = (
-                    line.replace("Status:", "").strip().title()
+                line = line.strip()
+
+                # Firewall status
+                if line.startswith("Status:"):
+
+                    status = line.replace("Status:", "").strip()
+
+                    self.add_detail("Status", status.title())
+
+                    if status.lower() == "active":
+                        self.set_status("PASS")
+                        self.set_risk("Low")
+                    else:
+                        self.set_status("FAIL")
+                        self.set_risk("High")
+
+                # Logging configuration
+                elif line.startswith("Logging:"):
+
+                    logging = line.replace(
+                        "Logging:",
+                        ""
+                    ).strip()
+
+                    self.add_detail(
+                        "Logging",
+                        logging.title()
+                    )
+
+                # Default firewall policies
+                elif line.startswith("Default:"):
+
+                    policy = line.replace(
+                        "Default:",
+                        ""
+                    ).strip()
+
+                    policies = [
+                        p.strip()
+                        for p in policy.split(",")
+                    ]
+
+                    for p in policies:
+
+                        if "incoming" in p:
+
+                            self.add_detail(
+                                "Incoming Policy",
+                                p.split()[0].title()
+                            )
+
+                        elif "outgoing" in p:
+
+                            self.add_detail(
+                                "Outgoing Policy",
+                                p.split()[0].title()
+                            )
+
+                        elif "routed" in p:
+
+                            self.add_detail(
+                                "Routed Policy",
+                                p.split()[0].title()
+                            )
+
+            # ----------------------------------------------------
+            # Detect insecure Telnet rule.
+            # ----------------------------------------------------
+            if "23/tcp" in output:
+
+                self.add_finding(
+                    "Telnet (TCP/23) is allowed."
                 )
 
-            # Logging status
-            elif line.startswith("Logging:"):
-                result.details["Logging"] = (
-                    line.replace("Logging:", "").strip().title()
-                )
+                if self.result.risk != "High":
+                    self.set_risk("Medium")
 
-            # Default firewall policies
-            elif line.startswith("Default:"):
-
-                policy = line.replace("Default:", "").strip()
-
-                policies = [p.strip() for p in policy.split(",")]
-
-                for p in policies:
-
-                    if "incoming" in p:
-                        result.details["Incoming Policy"] = (
-                            p.split()[0].title()
-                        )
-
-                    elif "outgoing" in p:
-                        result.details["Outgoing Policy"] = (
-                            p.split()[0].title()
-                        )
-
-                    elif "routed" in p:
-                        result.details["Routed Policy"] = (
-                            p.split()[0].title()
-                        )
-
-        # --------------------------------------------------------
-        # Detect insecure Telnet firewall rule.
-        # --------------------------------------------------------
-        if "23/tcp" in output:
-
-            result.findings.append(
-                "Telnet (TCP/23) is allowed. "
-                "Telnet transmits data in plaintext and should "
-                "normally be disabled."
+            # ----------------------------------------------------
+            # Recommendation
+            # ----------------------------------------------------
+            self.set_recommendation(
+                "Keep UFW enabled, review firewall rules "
+                "regularly, and remove unnecessary services."
             )
 
-            # Lower the audit rating because an insecure rule exists.
-            result.risk = "Medium"
+        except subprocess.CalledProcessError as e:
 
-        # --------------------------------------------------------
-        # Final recommendation.
-        # --------------------------------------------------------
-        result.recommendation = (
-            "Keep UFW enabled, review firewall rules regularly, "
-            "and disable Telnet unless it is explicitly required."
-        )
+            self.set_status("FAIL")
+            self.set_risk("High")
 
-    # UFW command failed.
-    except subprocess.CalledProcessError as e:
+            self.add_detail(
+                "Error",
+                e.stderr.strip() or e.stdout.strip()
+            )
 
-        result.details["Error"] = e.stderr.strip() or e.stdout.strip()
+            self.set_recommendation(
+                "Run SecureAudit with administrator privileges."
+            )
 
-        result.recommendation = (
-            "Run SecureAudit with administrator (sudo) privileges."
-        )
+        except FileNotFoundError:
 
-    # UFW is not installed.
-    except FileNotFoundError:
+            self.set_status("FAIL")
+            self.set_risk("High")
 
-        result.details["Error"] = "UFW is not installed."
+            self.add_detail(
+                "Error",
+                "UFW is not installed."
+            )
 
-        result.recommendation = (
-            "Install UFW before running the firewall audit."
-        )
+            self.set_recommendation(
+                "Install UFW before running the firewall audit."
+            )
 
-    # Any unexpected error.
-    except Exception as e:
+        except Exception as e:
 
-        result.details["Error"] = str(e)
+            self.set_status("FAIL")
+            self.set_risk("High")
 
-        result.recommendation = (
-            "Unexpected error occurred during the firewall audit."
-        )
+            self.add_detail("Error", str(e))
 
-    return result
+            self.set_recommendation(
+                "Unexpected error occurred during the firewall audit."
+            )
+
+        return self.get_result()

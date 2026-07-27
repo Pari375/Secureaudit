@@ -2,14 +2,18 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from checks.system import check_system
-from checks.firewall import check_firewall
+from core.audit_registry import AUDITS
 from core.engine import AuditEngine
+from reports.html_report import generate_html_report
+from reports.json_report import generate_json_report
+
 
 console = Console()
 
 
 def banner():
+    """Display the SecureAudit banner."""
+
     console.print(
         Panel.fit(
             "[bold cyan]SecureAudit v1.0[/bold cyan]\n"
@@ -20,6 +24,7 @@ def banner():
 
 
 def display_result(result):
+    """Display the result of a single audit."""
 
     table = Table(title=result.name)
 
@@ -42,6 +47,7 @@ def display_result(result):
 
 
 def summary(engine):
+    """Display the overall audit summary."""
 
     console.rule("[bold blue]Audit Summary")
 
@@ -51,6 +57,7 @@ def summary(engine):
 
 
 def main():
+    """Run all registered audits."""
 
     banner()
 
@@ -58,17 +65,19 @@ def main():
 
     engine = AuditEngine()
 
-    system = check_system()
-    firewall = check_firewall()
-
-    engine.add_result(system)
-    engine.add_result(firewall)
-
-    display_result(system)
-    display_result(firewall)
+    # Execute every registered audit
+    for audit in AUDITS:
+        result = audit().run()
+        engine.add_result(result)
+        display_result(result)
 
     summary(engine)
+    generate_html_report(engine)
+    generate_json_report(engine)
 
+    console.print("[bold green]Reports generated successfully![/bold green]")
+    console.print("HTML : output/audit_report.html")
+    console.print("JSON : output/audit_report.json")
 
 if __name__ == "__main__":
     main()
